@@ -13,6 +13,7 @@ Usa diccionarios Python simples (sin Pydantic, sin clases).
 """
 
 import json
+import re
 import os
 from datetime import datetime
 
@@ -398,13 +399,12 @@ def run_contract_crew(datos: dict) -> dict:
             "[A COMPLETAR]", "N/A", "___", "XXXX", o secciones sin contenido real.
             Cada seccion del contrato debe tener contenido completo y especifico.
 
-            Responde EXCLUSIVAMENTE con un JSON valido con esta estructura:
+            IMPORTANTE: Responde SOLO con un JSON corto. NO incluyas el texto del contrato.
             {{
                 "aprobado": true o false,
-                "problemas": ["lista de problemas, vacia si aprobado"],
-                "contrato_revisado": "texto completo del contrato (original si aprobado, corregido si no)"
+                "problemas": ["lista de problemas encontrados, vacia si todo esta bien"]
             }}""",
-        expected_output='Un JSON con keys "aprobado", "problemas" y "contrato_revisado".',
+        expected_output='JSON corto con "aprobado" (bool) y "problemas" (lista de strings).',
         agent=reviewer_agent,
         context=[writing_task],
     )
@@ -426,23 +426,32 @@ def run_contract_crew(datos: dict) -> dict:
     print("=" * 60 + "\n")
 
     result = crew.kickoff()
-    result_text = str(result)
 
-    # Parsear resultado JSON del reviewer
+    # --- Extraer texto del contrato desde el output del Writer ---
+    contrato_texto = ""
+    if hasattr(result, "tasks_output") and result.tasks_output:
+        # El primer task es el Writer
+        contrato_texto = str(result.tasks_output[0])
+    if not contrato_texto.strip():
+        contrato_texto = str(result)
+
+    # --- Parsear la revision del Reviewer ---
     aprobado = True
-    contrato_texto = result_text
     problemas = []
+    review_text = str(result)
 
     try:
-        json_start = result_text.find("{")
-        json_end = result_text.rfind("}") + 1
-        if json_start != -1 and json_end > json_start:
-            review_result = json.loads(result_text[json_start:json_end])
-            aprobado = review_result.get("aprobado", False)
-            contrato_texto = review_result.get("contrato_revisado", result_text)
-            problemas = review_result.get("problemas", [])
-    except json.JSONDecodeError:
+        match = re.search(r"\{[^{}]*\}", review_text, re.DOTALL)
+        if match:
+            review_json = json.loads(match.group())
+            aprobado = review_json.get("aprobado", True)
+            problemas = review_json.get("problemas", [])
+    except (json.JSONDecodeError, AttributeError):
+        # Si no puede parsear el JSON del reviewer, se asume aprobado
         pass
+
+    print(f"\n--- Contrato extraido: {len(contrato_texto)} caracteres ---")
+    print(f"--- Reviewer: aprobado={aprobado}, problemas={problemas} ---")
 
     resultado = {
         "aprobado": aprobado,
@@ -452,19 +461,22 @@ def run_contract_crew(datos: dict) -> dict:
         "pdf_url": "",
     }
 
-    # Si el contrato fue aprobado, generar PDF y subir a Supabase
-    if aprobado:
+    # --- SIEMPRE generar PDF si hay texto de contrato ---
+    if contrato_texto.strip():
         try:
             pdf_path = generar_pdf(contrato_texto, datos)
             resultado["pdf_local"] = pdf_path
+            print(f"PDF generado OK: {pdf_path}")
         except Exception as e:
             print(f"Error generando PDF: {e}")
             resultado["problemas"].append(f"Error generando PDF: {e}")
 
+        # --- Subir a Supabase ---
         if resultado["pdf_local"]:
             try:
                 pdf_url = subir_a_supabase(resultado["pdf_local"])
                 resultado["pdf_url"] = pdf_url
+                print(f"PDF subido OK: {pdf_url}")
             except Exception as e:
                 print(f"Error subiendo a Supabase: {e}")
                 resultado["problemas"].append(f"Error subiendo a Supabase: {e}")

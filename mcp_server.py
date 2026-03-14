@@ -17,7 +17,6 @@ O con fastmcp:
 import os
 
 from fastmcp import FastMCP
-from crew_simple import CATALOGO, validar_politicas, run_contract_crew
 
 mcp = FastMCP(
     name="TechNova Contratos B2B",
@@ -30,6 +29,12 @@ mcp = FastMCP(
 )
 
 
+def _load_crew():
+    """Import lazy de crew_simple para no bloquear el arranque del servidor."""
+    from crew_simple import CATALOGO, validar_politicas, run_contract_crew
+    return CATALOGO, validar_politicas, run_contract_crew
+
+
 # ============================================
 # Tool 1: Listar servicios del catalogo
 # ============================================
@@ -40,6 +45,7 @@ def listar_servicios() -> dict:
     Devuelve codigo, nombre, precio mensual, costo de implementacion y SLA de cada servicio.
     Usa esto para saber que servicios se pueden contratar y sus precios.
     """
+    CATALOGO, _, _ = _load_crew()
     return {
         "servicios": [
             {
@@ -77,6 +83,8 @@ def validar_contrato(
         plazo_pago: Dias de plazo de pago (30, 45, 60 o 90)
         duracion_meses: Duracion del contrato en meses (minimo 6)
     """
+    CATALOGO, validar_politicas, _ = _load_crew()
+
     if codigo_servicio not in CATALOGO:
         return {
             "valido": False,
@@ -134,6 +142,8 @@ def generar_contrato(
         vendedor: Nombre del vendedor que genera el contrato
         notas: Notas adicionales opcionales
     """
+    CATALOGO, _, run_contract_crew = _load_crew()
+
     if codigo_servicio not in CATALOGO:
         return {
             "aprobado": False,
